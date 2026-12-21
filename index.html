@@ -21,14 +21,18 @@
   background whenever internet is available, so an updated page appears on the NEXT
   open. Recordings are stored on-device (IndexedDB) and are unaffected either way.
 
-  SETUP STAGE (one time, done by a helper BEFORE the senior uses the iPad):
-  On open, the page checks camera & microphone permission. If either is not yet
-  "allowed", it shows a big SET UP button that triggers Safari's permission prompts.
-  The helper allows them; the page then shows the normal START screen. The setup
-  screen reappears automatically if permission is later lost or revoked.
-  Note: the iPad treats a Safari tab and a Home Screen icon as two separate places,
-  so SET UP runs once in each. The only iOS prompts this app needs are camera and
-  microphone; keep-awake and storage permissions are handled silently.
+  PERMISSIONS (set up by a helper, before the senior uses the iPad):
+  iPadOS does not report camera/microphone permission state to web pages, so the app
+  does NOT use the Permissions API or a saved flag. Instead, on every open it quietly
+  tries to open the camera once. If the iPad already allows it, this succeeds with no
+  prompt and the app goes straight to START (the camera-usage dot in the status bar
+  will show while the app is open — the camera is ready for instant recording).
+  The system permission sheet can only appear if iPadOS itself would prompt anyway;
+  after Allow it never appears again. If the iPad is set to Don't Allow, a helper
+  screen with Settings guidance appears, and a SET UP button retries.
+  A Safari tab and a Home Screen icon have separate permission memories: open once via
+  each and Allow. The only iOS prompts this app needs are camera and microphone;
+  keep-awake and storage permissions are handled silently.
 
   Layout: logo pinned near the top (fixed header); the single button loops
   START -> STOP -> SAVED -> START and is centered exactly in the middle of the screen.
@@ -185,7 +189,7 @@
 
   <button id="btnSetup" class="btn setup" hidden>SET UP CAMERA &amp; MICROPHONE</button>
   <p id="setupMsg" role="status" hidden></p>
-  <p id="setupNote" class="setupNote" hidden>Helper step, done once: tap SET UP and choose “Allow” when the iPad asks about the camera and microphone. This button then disappears, leaving only the recording button.</p>
+  <p id="setupNote" class="setupNote" hidden>Helper step, done once: this screen only appears while the iPad still needs permission. Tap SET UP and choose “Allow”. Afterwards the app opens straight to START every time.</p>
 
   <button id="mainBtn" class="btn idle" hidden>
     <span id="btnLabel">START</span>
@@ -264,13 +268,23 @@ function fatal(text) {
   showMsg(text);
 }
 
-/* ---------- Helper setup: pre-authorise camera & microphone before senior use ---------- */
-async function permissionState(name) {
-  try {
-    if (!navigator.permissions || !navigator.permissions.query) return 'unknown';
-    const st = await navigator.permissions.query({ name: name });
-    return (st && st.state) ? st.state : 'unknown';
-  } catch (e) { return 'unknown'; }
+/* ---------- Permission check by behaviour, not by state reports ----------
+   iPadOS does not tell web pages their camera/microphone permission state, and a
+   saved flag can be dropped by the system (e.g. cookies blocked). So instead of
+   guessing, the app quietly opens the camera once at startup:
+   - already allowed  -> resolves at once, NO prompt, camera ready for recording
+   - iPad would ask   -> the system sheet appears here (once); Allow -> START
+   - set to Don't Allow -> rejects without a sheet -> helper screen with guidance */
+function probeCameraAccess() {
+  return ensureStream().then(
+    function () { return 'granted'; },
+    function (err) {
+      const n = err && err.name;
+      if (n === 'NotReadableError' || n === 'TrackStartError') return 'busy';
+      if (n === 'NotFoundError' || n === 'DevicesNotFoundError') return 'nodevice';
+      return 'denied';
+    }
+  );
 }
 function showSetupMsg(text, red) {
   const el = $('setupMsg');
@@ -294,10 +308,6 @@ function hideSetup() {
   $('setupNote').hidden = true;
   showSetupMsg('', false);
 }
-function setupFailureText(err) {
-  // Reuse the plain-language permission copy, pointing at SET UP instead of TRY AGAIN.
-  return permMessage(err).split('TRY AGAIN').join('SET UP');
-}
 $('btnSetup').addEventListener('click', async function () {
   const b = $('btnSetup');
   if (b.disabled) return;
@@ -310,7 +320,7 @@ $('btnSetup').addEventListener('click', async function () {
     state = 'idle';
     setBtn('idle');
   } catch (err) {
-    showSetupMsg(setupFailureText(err), true);
+    showSetupMsg(permMessage(err).split('TRY AGAIN').join('SET UP'), true);
   }
   b.disabled = false;
 });
@@ -801,31 +811,26 @@ async function init() {
   try { db = await openDB(); } catch (e) { db = null; }
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
 
-  /* Decide whether permission is already configured, or a helper SET UP is needed */
-  const cam = await permissionState('camera');
-  const mic = await permissionState('microphone');
-  if (cam === 'denied' || mic === 'denied') {
-    showSetup('The iPad is currently set to “Don’t Allow”. Open Settings, find Safari (or this page’s entry if it is on the Home Screen), and set Camera and Microphone to “Allow”, then press SET UP below.');
-    return;
-  }
-  if (cam === 'granted' && mic === 'granted') {
+  /* Quiet permission check: opens the camera once. No prompt if already allowed;
+     the system sheet appears here only if iPadOS itself would ask. */
+  state = 'starting';
+  setBtn('starting');
+  const result = await probeCameraAccess();
+  try { localStorage.setItem('memory-setup-done', 'yes'); } catch (e) {}
+  if (result === 'granted') {
     state = 'idle';
     setBtn('idle');
     return;
   }
-  if (cam === 'prompt' || mic === 'prompt') {
-    showSetup('');
+  if (result === 'busy') {
+    showSetup('The camera is being used by another app right now. Close that app, then press SET UP on this screen.');
     return;
   }
-  /* Permission state unknown (older iPadOS): fall back on the stored setup flag */
-  let done = false;
-  try { done = localStorage.getItem('memory-setup-done') === 'yes'; } catch (e) {}
-  if (done) {
-    state = 'idle';
-    setBtn('idle');
-  } else {
-    showSetup('');
+  if (result === 'nodevice') {
+    showSetup('The iPad could not find its camera or microphone. Make sure nothing blocks them, then press SET UP to try again.');
+    return;
   }
+  showSetup('The iPad is set to “Don’t Allow” for this page. In the Settings app, allow the camera and microphone for this page (look under Safari, or under “Dear Tomorrow” if opened from the Home Screen icon), then press SET UP below.');
 }
 init();
 </script>
