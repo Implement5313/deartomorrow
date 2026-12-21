@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dear Tomorrow — Checkup</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", sans-serif; background:#fff; color:#111; padding:18px; font-size:19px; line-height:1.55; }
+  h1 { font-size: 30px; }
+  .ok { color:#0a7d28; font-weight:700; }
+  .bad { color:#c0291b; font-weight:700; }
+  .sub { color:#333; }
+  .box { border:2px solid #111; border-radius:12px; padding:12px; margin:10px 0; }
+  code { font-size: 16px; word-break: break-all; }
+</style>
+</head>
+<body>
+<h1>Dear Tomorrow — Checkup</h1>
+<p class="sub">Open this page WITH internet. Read from the top and fix the first red ✘ line, then reload this page. Delete this file from GitHub when everything is green.</p>
+<div class="box" id="out">Checking…</div>
+<script>
+'use strict';
+(async function () {
+  const lines = [];
+  const add = (html, cls) => lines.push(cls === 'ok' ? '<span class="ok">✔ ' + html + '</span>'
+    : cls === 'bad' ? '<span class="bad">✘ ' + html + '</span>' : html);
+  const line = (label, value, good) => add(label + ': ' + value, good);
+
+  line('Browser', navigator.userAgent.replace(/^Mozilla\//,''), true);
+  const m = navigator.userAgent.match(/OS (\d+)_(\d+)/);
+  line('iPadOS version', m ? m[1] + '.' + m[2] : 'unknown', true);
+  line('Secure https page', window.isSecureContext ? 'yes' : 'NO', !!window.isSecureContext);
+  line('Service worker capability', ('serviceWorker' in navigator) ? 'yes' : 'NO — iPadOS too old', 'serviceWorker' in navigator);
+
+  add('');
+  add('FILES ON THE SERVER', false);
+  try {
+    const r = await fetch('./index.html', { cache: 'no-store' });
+    line('index.html reachable', 'HTTP ' + r.status, r.ok);
+  } catch (e) { line('index.html reachable', 'FAILED — ' + e.message, false); }
+  try {
+    const r = await fetch('./sw.js', { cache: 'no-store' });
+    if (r.ok) {
+      const text = await r.text();
+      line('sw.js reachable', 'HTTP ' + r.status + ', ' + text.length + ' characters', true);
+      if (text.indexOf('dear-tomorrow-v1') === -1) add('sw.js content looks wrong — re-copy the sw.js from your source', 'bad');
+    } else {
+      line('sw.js reachable', 'HTTP ' + r.status + ' — THE FILE IS MISSING OR NOT YET PUBLISHED', false);
+    }
+  } catch (e) { line('sw.js reachable', 'FAILED — ' + e.message, false); }
+
+  add('');
+  add('OFFLINE MACHINERY', false);
+  if ('serviceWorker' in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.register('./sw.js', { scope: './' });
+      line('Registration', 'OK — scope ' + reg.scope, true);
+      const w = reg.active || reg.waiting || reg.installing;
+      line('Worker state', w ? w.state : 'not started yet', (reg.active && reg.active.state === 'activated'));
+      line('Worker controls THIS page', navigator.serviceWorker.controller ? 'yes' : 'not yet — reload this page once', !!navigator.serviceWorker.controller);
+      try {
+        const keys = await caches.keys();
+        const names = keys.length ? keys.join(', ') : 'none yet';
+        line('Storages kept', names, keys.indexOf('dear-tomorrow-v1') !== -1);
+        if (keys.indexOf('dear-tomorrow-v1') !== -1) {
+          const cache = await caches.open('dear-tomorrow-v1');
+          const reqs = await cache.keys();
+          line('Pages stored for offline', reqs.length ? reqs.length + ' page(s)' : 'NONE — worker never finished saving', reqs.length > 0);
+          reqs.slice(0, 6).forEach(function (req) { out_indent(req.url); });
+        } else {
+          add('No offline copy yet — it appears after the worker finishes one install (about 1–2 seconds online).', false);
+        }
+      } catch (e) { add('Cache read failed: ' + e.message, 'bad'); }
+    } catch (e) {
+      add('Registration FAILED: ' + e.message + ' — usually "Block All Cookies" is ON in Settings › Safari, turn it OFF, then reload.', 'bad');
+    }
+  }
+  function out_indent(url) { lines.push('&nbsp;&nbsp;&nbsp;• <span class="sub">' + url + '</span>'); }
+
+  add('');
+  add('HOW TO READ THIS', false);
+  add('1. sw.js “HTTP 404” → the file is missing at the top level of the repo (exact name, all lowercase), or GitHub Pages has not published yet (wait 1–2 minutes after saving).', false);
+  add('2. “Worker state: activated” + stored pages ≥ 1 → offline works. Turn off Wi-Fi and test.', false);
+  add('3. “Controls THIS page: not yet” that never turns to yes after a reload → close this tab fully and reopen it online once.', false);
+  document.getElementById('out').innerHTML = lines.join('<br>');
+})();
+</script>
+</body>
+</html>
