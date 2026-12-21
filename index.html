@@ -21,18 +21,22 @@
   background whenever internet is available, so an updated page appears on the NEXT
   open. Recordings are stored on-device (IndexedDB) and are unaffected either way.
 
-  PERMISSIONS (set up by a helper, before the senior uses the iPad):
-  iPadOS does not report camera/microphone permission state to web pages, so the app
-  does NOT use the Permissions API or a saved flag. Instead, on every open it quietly
-  tries to open the camera once. If the iPad already allows it, this succeeds with no
-  prompt and the app goes straight to START (the camera-usage dot in the status bar
-  will show while the app is open — the camera is ready for instant recording).
-  The system permission sheet can only appear if iPadOS itself would prompt anyway;
-  after Allow it never appears again. If the iPad is set to Don't Allow, a helper
-  screen with Settings guidance appears, and a SET UP button retries.
-  A Safari tab and a Home Screen icon have separate permission memories: open once via
-  each and Allow. The only iOS prompts this app needs are camera and microphone;
-  keep-awake and storage permissions are handled silently.
+  PERMISSIONS (configured by a helper before the senior uses the iPad):
+  iPadOS does not report camera/microphone permission state to web pages, so on every
+  open the app quietly tries to open the camera once. If the iPad already allows it,
+  this succeeds with no prompt and the app goes straight to START (the camera-usage
+  dot in the status bar shows while the app is open — the camera stays ready for
+  instant recording). The system permission sheet can only appear if iPadOS itself
+  would prompt; after Allow it never appears again. If set to Don't Allow, a helper
+  screen with Settings guidance appears. A Safari tab and a Home Screen icon have
+  separate permission memories: allow once in each. Camera and microphone are the
+  only iOS prompts this app needs; keep-awake and storage are handled silently.
+
+  PREVIEW: while the button reads STOP, a small self-view appears (mirrored like a
+  mirror — the saved file itself is NOT mirrored). It sits below the logo in portrait
+  and in the top-right corner in landscape, clear of the centered STOP button, which
+  never moves. The preview is the same hidden stream element that keeps the camera
+  feeding MediaRecorder reliably; when recording ends it becomes hidden again.
 
   Layout: logo pinned near the top (fixed header); the single button loops
   START -> STOP -> SAVED -> START and is centered exactly in the middle of the screen.
@@ -105,7 +109,36 @@
     font-size: 17px; color: #666; line-height: 1.45;
     max-width: 520px; margin: 18px auto 0;
   }
-  .ghost { position: fixed; top: 0; left: 0; width: 2px; height: 2px; opacity: .02; pointer-events: none; }
+  /* Hidden stream element: normally a 2-pixel speck that keeps the camera feeding
+     MediaRecorder reliably; while recording it becomes the visible self-view. */
+  .ghost {
+    position: fixed; top: 0; left: 0;
+    width: 2px; height: 2px;
+    opacity: .02; pointer-events: none;
+    background: #000; object-fit: contain; border-radius: 16px;
+    transform: scaleX(-1);
+  }
+  /* Recording preview: mirrored for a natural mirror view (the saved file is not
+     mirrored). Sits in the top zone so the STOP button stays perfectly centered. */
+  body.has-preview #ghost {
+    opacity: 1;
+    top: calc(152px + env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%) scaleX(-1);
+    width: min(58vw, 300px);
+    height: 200px;
+    border: 4px solid #111;
+  }
+  @media (orientation: landscape) {
+    body.has-preview #ghost {
+      top: calc(16px + env(safe-area-inset-top));
+      left: auto;
+      right: calc(18px + env(safe-area-inset-right));
+      transform: scaleX(-1);
+      width: min(24vw, 280px);
+      height: 158px;
+    }
+  }
   /* Recordings toggle: intentionally faint — hard to notice or hit by accident,
      still findable in the corner by a helper who knows it is there. */
   #libToggle {
@@ -255,6 +288,9 @@ function setBtn(mode) {
   $('btnLabel').textContent = LABELS[mode] || '';
   $('btnTime').hidden = (mode !== 'recording');
   $('libToggle').hidden = (mode !== 'idle');
+  /* The self-view shows only while the button reads STOP; the same element is
+     the hidden stream-keeper in every other state. */
+  document.body.classList.toggle('has-preview', mode === 'recording');
 }
 function showMsg(text) { $('msg').hidden = false; $('msg').textContent = text; }
 function hideMsg() { $('msg').hidden = true; $('msg').textContent = ''; }
@@ -269,9 +305,8 @@ function fatal(text) {
 }
 
 /* ---------- Permission check by behaviour, not by state reports ----------
-   iPadOS does not tell web pages their camera/microphone permission state, and a
-   saved flag can be dropped by the system (e.g. cookies blocked). So instead of
-   guessing, the app quietly opens the camera once at startup:
+   iPadOS does not tell web pages their camera/microphone permission state, so the
+   app quietly opens the camera once at startup:
    - already allowed  -> resolves at once, NO prompt, camera ready for recording
    - iPad would ask   -> the system sheet appears here (once); Allow -> START
    - set to Don't Allow -> rejects without a sheet -> helper screen with guidance */
@@ -530,7 +565,7 @@ async function startFlow() {
     }
 
     state = 'recording';
-    setBtn('recording');
+    setBtn('recording'); // also reveals the self-view preview
     $('btnTime').textContent = '00:00';
     requestWakeLock();
   } finally {
@@ -540,7 +575,7 @@ async function startFlow() {
 function stopFlow() {
   if (state !== 'recording') return;
   state = 'saving';
-  setBtn('saving');
+  setBtn('saving'); // hides the preview
   releaseWakeLock();
   window.setTimeout(function () {
     if (!recorder || recorder.state === 'inactive') { finalizeRecording(); return; }
